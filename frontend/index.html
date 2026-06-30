@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description"
+    content="EPDMS - Cloud-Native Enterprise Platform Engineering, SRE, and DevSecOps Orchestrator." />
+  <title>EPDMS Portal</title>
+  <script>
+    window.addEventListener('error', function (e) {
+      var div = document.createElement('div');
+      div.style.color = 'red';
+      div.style.padding = '20px';
+      div.style.fontSize = '16px';
+      div.style.position = 'fixed';
+      div.style.top = '0';
+      div.style.left = '0';
+      div.style.right = '0';
+      div.style.background = '#fee2e2';
+      div.style.border = '1px solid #fca5a5';
+      div.style.zIndex = '999999';
+      div.innerText = 'Runtime Error: ' + e.message + ' at ' + e.filename + ':' + e.lineno + ':' + e.colno;
+      document.body.appendChild(div);
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      var div = document.createElement('div');
+      div.style.color = 'red';
+      div.style.padding = '20px';
+      div.style.fontSize = '16px';
+      div.style.position = 'fixed';
+      div.style.top = '50px';
+      div.style.left = '0';
+      div.style.right = '0';
+      div.style.background = '#fee2e2';
+      div.style.border = '1px solid #fca5a5';
+      div.style.zIndex = '999999';
+      div.innerText = 'Unhandled Rejection: ' + e.reason;
+      document.body.appendChild(div);
+    });
+    console.log("Global error listeners attached.");
+  </script>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>

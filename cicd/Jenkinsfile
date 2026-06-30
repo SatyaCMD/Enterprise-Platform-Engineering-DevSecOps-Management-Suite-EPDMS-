@@ -1,0 +1,101 @@
+pipeline {
+    agent any
+
+    environment {
+        AWS_REGISTRY = "12345678.dkr.ecr.us-east-1.amazonaws.com"
+        APP_NAME     = "epdms-backend"
+        IMAGE_TAG    = "${env.BUILD_NUMBER}"
+        SCANNER_HOME = tool 'SonarQubeScanner'
+    }
+
+    stages {
+        stage('Repository Checkout') {
+            steps {
+                git branch: 'main', url: 'https://github.com/epdms/epdms-control-plane.git', credentialsId: 'github-enterprise-ssh-key'
+            }
+        }
+
+        stage('SonarQube Security Check') {
+            steps {
+                withSonarQubeEnv('SonarQubeServer') {
+                    sh "${SCANNER_HOME}/bin/sonar-scanner \
+                        -Dsonar.projectKey=${APP_NAME} \
+                        -Dsonar.sources=backend \
+                        -Dsonar.tests=backend/app/tests \
+                        -Dsonar.python.version=3.12"
+                }
+            }
+        }
+
+        stage('Quality Gate Validation') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        stage('Unit Testing') {
+            steps {
+                sh '''
+                    python3 -m venv venv
+                    . venv/bin/activate
+                    pip install -r backend/requirements.txt
+                    pytest backend/app/tests/
+                '''
+            }
+        }
+
+        stage('Dockerize Service') {
+            steps {
+                sh '''
+                    docker build -t ${AWS_REGISTRY}/${APP_NAME}:${IMAGE_TAG} ./backend
+                    docker tag ${AWS_REGISTRY}/${APP_NAME}:${IMAGE_TAG} ${AWS_REGISTRY}/${APP_NAME}:latest
+                '''
+            }
+        }
+
+        stage('Trivy Image Scan') {
+            steps {
+                // Return status code 1 on critical vulnerabilities to fail build
+                sh "trivy image --exit-code 1 --severity CRITICAL ${AWS_REGISTRY}/${APP_NAME}:${IMAGE_TAG}"
+            }
+        }
+
+        stage('ECR Push') {
+            steps {
+                sh '''
+                    aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${AWS_REGISTRY}
+                    docker push ${AWS_REGISTRY}/${APP_NAME}:${IMAGE_TAG}
+                    docker push ${AWS_REGISTRY}/${APP_NAME}:latest
+                '''
+            }
+        }
+
+        stage('GitOps ArgoCD Sync') {
+            steps {
+                // Update Kubernetes deployments tag version in config repo
+                sh """
+                    git config --global user.email "jenkins-cicd@epdms.internal"
+                    git config --global user.name "Jenkins CI-CD Agent"
+                    sed -i "s|image: ${AWS_REGISTRY}/${APP_NAME}:.*|image: ${AWS_REGISTRY}/${APP_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml
+                    git add k8s/deployment.yaml
+                    git commit -m "GitOps: Promote ${APP_NAME} build #${IMAGE_TAG} to production namespace"
+                    git push origin main
+                """
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo "Pipeline completed successfully. Promotion active."
+        }
+        failure {
+            echo "Pipeline execution aborted due to quality gates or vulnerability thresholds."
+        }
+    }
+}

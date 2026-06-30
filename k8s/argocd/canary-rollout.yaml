@@ -1,0 +1,56 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: payment-service-rollout
+  namespace: production
+  labels:
+    app: payment-service
+spec:
+  replicas: 5
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: payment-service
+  template:
+    metadata:
+      labels:
+        app: payment-service
+    spec:
+      containers:
+      - name: app
+        image: epdms/payment-service:v2.1.0
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 200m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          readOnlyRootFilesystem: true
+  strategy:
+    canary:
+      analysis:
+        templates:
+        - templateName: prometheus-error-budget-analysis
+        args:
+        - name: service-name
+          value: payment-service
+      steps:
+      # Step 1: Route 10% traffic to canary pod
+      - setWeight: 10
+      # Step 2: Pause for verification (drill validation)
+      - pause: { duration: 5m }
+      # Step 3: Route 30% traffic to canary
+      - setWeight: 30
+      - pause: { duration: 10m }
+      # Step 4: Route 60% traffic to canary
+      - setWeight: 60
+      - pause: { duration: 5m }
+      # Step 5: Full promotion
+      - setWeight: 100

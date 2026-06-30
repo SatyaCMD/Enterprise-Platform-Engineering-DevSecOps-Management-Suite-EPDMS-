@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  epdms-db:
+    image: postgres:15-alpine
+    container_name: epdms-db
+    environment:
+      POSTGRES_DB: epdms
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secret_db_password_123
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d epdms"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  epdms-redis:
+    image: redis:7-alpine
+    container_name: epdms-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  epdms-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: epdms-backend
+    environment:
+      - DATABASE_URL=postgresql://admin:secret_db_password_123@epdms-db:5432/epdms
+      - SECRET_KEY=supersecretkeyforepdmsenterprisepsd123!
+    ports:
+      - "8000:8000"
+    depends_on:
+      epdms-db:
+        condition: service_healthy
+      epdms-redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/workspace
+      - ./bootstrap:/workspace/bootstrap
+
+  epdms-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: epdms-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - epdms-backend
+
+volumes:
+  pgdata:
+  redisdata:

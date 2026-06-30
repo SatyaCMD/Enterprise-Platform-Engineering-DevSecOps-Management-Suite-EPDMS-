@@ -1,0 +1,67 @@
+name: EPDMS Control Plane DevSecOps CI-CD
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  devsecops-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.12'
+
+    - name: Run SonarQube Scanner Analysis
+      uses: sonarsource/sonarqube-scan-action@master
+      env:
+        SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+    - name: Install dependencies & execute Tests
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r backend/requirements.txt
+        pytest backend/app/tests/
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Login to Amazon ECR
+      uses: aws-actions/amazon-ecr-login@v2
+      env:
+        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        AWS_REGION: us-east-1
+
+    - name: Build Container Image
+      run: |
+        docker build -t 12345678.dkr.ecr.us-east-1.amazonaws.com/epdms-backend:${{ github.sha }} ./backend
+
+    - name: Trivy Vulnerability Scan
+      uses: aquasecurity/trivy-action@master
+      with:
+        image-ref: '12345678.dkr.ecr.us-east-1.amazonaws.com/epdms-backend:${{ github.sha }}'
+        format: 'table'
+        exit-code: '1' # Fails the pipeline if critical issues exist
+        ignore-unfixed: true
+        severity: 'CRITICAL'
+
+    - name: Push Container to Amazon ECR
+      run: |
+        docker push 12345678.dkr.ecr.us-east-1.amazonaws.com/epdms-backend:${{ github.sha }}
+
+    - name: Promote Tag in GitOps Manifests
+      run: |
+        git config --global user.email "github-actions@epdms.internal"
+        git config --global user.name "GitHub Action Runner"
+        sed -i "s|image: 12345678.dkr.ecr.us-east-1.amazonaws.com/epdms-backend:.*|image: 12345678.dkr.ecr.us-east-1.amazonaws.com/epdms-backend:${{ github.sha }}|g" k8s/deployment.yaml
+        git add k8s/deployment.yaml
+        git commit -m "GitOps: Promote epdms-backend build tag to EKS production cluster"
+        git push origin main
